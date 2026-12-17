@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Clickling
+GenericName=Desktop Pet
+Comment=Clickable desktop pets: pat, carry and customize your characters
+Exec=clickling %f
+Terminal=false
+Categories=Game;Amusement;
+Keywords=pet;desktop;character;clicker;
+StartupWMClass=clickling
