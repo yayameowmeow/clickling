@@ -89,7 +89,10 @@ Its head, leaf and shadows stay animated through pickup and landing.
 
 ## Install / build
 
-You need a Rust toolchain (1.88 or newer, from <https://rustup.rs>).
+Ready-made downloads for Linux, Windows and macOS are on the
+[Releases](https://github.com/yayameowmeow/clickling/releases) page.
+
+To build it yourself, you need a Rust toolchain (1.88 or newer, from <https://rustup.rs>).
 
 ```sh
 cargo build --release

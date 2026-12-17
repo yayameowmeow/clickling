@@ -1,0 +1,148 @@
+# Builds Clickling for Linux, Windows and macOS and publishes a GitHub
+# Release with the three downloads. Runs when a version tag is pushed, or by
+# hand (Actions → Release → Run workflow) for an existing tag.
+name: Release
+
+on:
+  push:
+    tags: ["[0-9]+.[0-9]+.[0-9]+*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to build and release
+        required: true
+
+permissions:
+  contents: write
+
+env:
+  TAG: ${{ inputs.tag || github.ref_name }}
+  CARGO_TERM_COLOR: always
+  # .cargo/config.toml leaves two cores free; runners should use them all.
+  CARGO_BUILD_JOBS: 4
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev \
+            libx11-dev libxcursor-dev libxrandr-dev libxi-dev libxkbcommon-dev libgl1-mesa-dev
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release --locked -p clickling
+      - name: Package
+        run: |
+          d=clickling-$TAG-linux-x86_64
+          mkdir $d
+          cp target/release/clickling packaging/linux/clickling.desktop README.md LICENSE $d/
+          cp crates/app/assets/sproutling/LICENSE.md $d/SPROUTLING-ART-LICENSE.md
+          tar -czf $d.tar.gz $d
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: clickling-*.tar.gz
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build
+        run: cargo build --release --locked -p clickling
+      - name: Package
+        shell: pwsh
+        run: |
+          $d = "clickling-$env:TAG-windows-x86_64"
+          New-Item -ItemType Directory $d | Out-Null
+          Copy-Item target/release/clickling.exe, README.md, LICENSE $d
+          Copy-Item crates/app/assets/sproutling/LICENSE.md "$d/SPROUTLING-ART-LICENSE.md"
+          Compress-Archive -Path $d -DestinationPath "$d.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: clickling-*.zip
+
+  macos:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Build (Apple Silicon and Intel)
+        run: |
+          cargo build --release --locked -p clickling --target aarch64-apple-darwin
+          cargo build --release --locked -p clickling --target x86_64-apple-darwin
+      - name: Package
+        run: |
+          d=clickling-$TAG-macos-universal
+          app=$d/Clickling.app
+          mkdir -p $app/Contents/MacOS
+          lipo -create -output $app/Contents/MacOS/clickling \
+            target/aarch64-apple-darwin/release/clickling target/x86_64-apple-darwin/release/clickling
+          cat > $app/Contents/Info.plist <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key><string>Clickling</string>
+            <key>CFBundleDisplayName</key><string>Clickling</string>
+            <key>CFBundleIdentifier</key><string>io.github.yayameowmeow.clickling</string>
+            <key>CFBundleExecutable</key><string>clickling</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleVersion</key><string>$TAG</string>
+            <key>CFBundleShortVersionString</key><string>$TAG</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSMicrophoneUsageDescription</key><string>Clickling listens to the selected input device so characters can react to music.</string>
+          </dict>
+          </plist>
+          PLIST
+          # Unsigned: sign ad hoc so Apple Silicon runs it after the user allows it.
+          codesign --force --deep --sign - $app
+          cp README.md LICENSE $d/
+          cp crates/app/assets/sproutling/LICENSE.md $d/SPROUTLING-ART-LICENSE.md
+          ditto -c -k --keepParent $d $d.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: clickling-*.zip
+
+  release:
+    needs: [linux, windows, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          ls -l dist
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            gh release create "$TAG" dist/* --verify-tag --title "Clickling $TAG" --notes "$(cat <<'NOTES'
+          Downloads:
+
+          - **Linux** (x86_64): `clickling-…-linux-x86_64.tar.gz`. Unpack and run `clickling`. Optional: `parec` (pulseaudio-utils or pipewire-pulse) for the music reaction, and an xdg-desktop-portal or `zenity` for file dialogs.
+          - **Windows** (x86_64): `clickling-…-windows-x86_64.zip`. Unpack and run `clickling.exe`. It isn't signed, so SmartScreen may ask first: More info → Run anyway.
+          - **macOS** (Apple Silicon and Intel, untested): `clickling-…-macos-universal.zip`. It isn't signed: after unpacking, right-click `Clickling.app` → Open, or run `xattr -dr com.apple.quarantine Clickling.app`.
+
+          The program is GPL-3.0-or-later. Sproutling's art is by yayameowmeow, CC BY-SA 4.0.
+          NOTES
+          )"
+          fi
