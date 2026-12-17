@@ -25,7 +25,7 @@ jobs:
   linux:
     runs-on: ubuntu-22.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
       - name: Build dependencies
@@ -43,7 +43,7 @@ jobs:
           cp target/release/clickling packaging/linux/clickling.desktop README.md LICENSE $d/
           cp crates/app/assets/sproutling/LICENSE.md $d/SPROUTLING-ART-LICENSE.md
           tar -czf $d.tar.gz $d
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: clickling-*.tar.gz
@@ -51,7 +51,7 @@ jobs:
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@stable
@@ -65,15 +65,15 @@ jobs:
           Copy-Item target/release/clickling.exe, README.md, LICENSE $d
           Copy-Item crates/app/assets/sproutling/LICENSE.md "$d/SPROUTLING-ART-LICENSE.md"
           Compress-Archive -Path $d -DestinationPath "$d.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: clickling-*.zip
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ env.TAG }}
       - uses: dtolnay/rust-toolchain@stable
@@ -113,7 +113,7 @@ jobs:
           cp README.md LICENSE $d/
           cp crates/app/assets/sproutling/LICENSE.md $d/SPROUTLING-ART-LICENSE.md
           ditto -c -k --keepParent $d $d.zip
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: clickling-*.zip
@@ -122,7 +122,7 @@ jobs:
     needs: [linux, windows, macos]
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
