@@ -4,6 +4,7 @@ Name=Clickling
 GenericName=Desktop Pet
 Comment=Clickable desktop pets: pat, carry and customize your characters
 Exec=clickling %f
+Icon=clickling
 Terminal=false
 Categories=Game;Amusement;
 Keywords=pet;desktop;character;clicker;

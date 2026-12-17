@@ -189,7 +189,8 @@ the terms of the GNU General Public License as published by the Free Software
 Foundation, either version 3 of the License, or (at your option) any later
 version. See [LICENSE](LICENSE).
 
-Sproutling's art (its pictures in `crates/app/assets/sproutling/` and
-`art/sproutling/sproutling.kra`) is by yayameowmeow and licensed under the
+Sproutling's art (its pictures in `crates/app/assets/sproutling/`,
+`art/sproutling/sproutling.kra` and the program icon in `packaging/icon/` and
+`crates/app/assets/icon-256.png`) is by yayameowmeow and licensed under the
 Creative Commons Attribution-ShareAlike 4.0 International license
 (<https://creativecommons.org/licenses/by-sa/4.0/>).

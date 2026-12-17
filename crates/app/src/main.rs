@@ -64,15 +64,19 @@ fn main() -> eframe::Result {
         unsafe { std::env::remove_var("WAYLAND_DISPLAY") };
     }
     let _ = std::fs::create_dir_all(&data_dir);
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("Clickling")
+        .with_app_id("clickling")
+        .with_inner_size([860.0, 620.0])
+        .with_min_inner_size([620.0, 420.0])
+        // The GL config is chosen for this first window and shared by the
+        // pet windows, which need an alpha channel to be see-through.
+        .with_transparent(true);
+    if let Some(icon) = icon() {
+        viewport = viewport.with_icon(icon);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title("Clickling")
-            .with_app_id("clickling")
-            .with_inner_size([860.0, 620.0])
-            .with_min_inner_size([620.0, 420.0])
-            // The GL config is chosen for this first window and shared by the
-            // pet windows, which need an alpha channel to be see-through.
-            .with_transparent(true),
+        viewport,
         glow_options: egui_glow::GlowConfiguration { vsync: false, ..Default::default() },
         ..Default::default()
     };
@@ -80,6 +84,12 @@ fn main() -> eframe::Result {
     let app = eframe::create_native("Clickling", options, Box::new(move |cc| Ok(Box::new(app::App::new(cc, data_dir, show_settings, open)))), &event_loop);
     event_loop.run_app(&mut Batched { app, drew: false })?;
     Ok(())
+}
+
+/// The program's icon (Sproutling), for the window and the taskbar.
+fn icon() -> Option<egui::IconData> {
+    let im = image::load_from_memory_with_format(include_bytes!("../assets/icon-256.png"), image::ImageFormat::Png).ok()?.to_rgba8();
+    Some(egui::IconData { width: im.width(), height: im.height(), rgba: im.into_raw() })
 }
 
 use egui_winit::winit;
