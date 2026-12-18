@@ -83,8 +83,12 @@ fn place(center: Pos2, n: usize, r: f32, b: f32, area: Rect, avoid: &[Pos2]) -> 
             }
         }
     }
+    // At an outer corner the center can be right on the screen edge.
+    // Shift the whole arc inwards before clamping so buttons stay distinct.
     let inner = area.shrink(b / 2.0 + 2.0);
-    arc(center, n, r, b, 0.0).into_iter().map(|p| pos2(p.x.clamp(inner.min.x, inner.max.x.max(inner.min.x)), p.y.clamp(inner.min.y, inner.max.y.max(inner.min.y)))).collect()
+    let pts = arc(center, n, r, b, 0.0);
+    let shift = clamp_shift(Rect::from_points(&pts), inner);
+    pts.into_iter().map(|p| (p + shift).clamp(inner.min, inner.max.max(inner.min))).collect()
 }
 
 const OPEN_MS: f64 = 0.32;
@@ -167,7 +171,7 @@ impl Menu {
             let h = 28.0;
             let w = 210.0;
             let mut y = (self.center.y - h * self.items.len() as f32 / 2.0).clamp(area.min.y + 4.0, (area.max.y - h * self.items.len() as f32 - 4.0).max(area.min.y));
-            let x = (self.center.x + 20.0).min(area.max.x - w - 4.0);
+            let x = (self.center.x + 20.0).min(area.max.x - w - 4.0).max(area.min.x + 4.0);
             self.pos = self
                 .items
                 .iter()
@@ -446,6 +450,24 @@ fn icon(p: &Painter, name: &str, c: Pos2, s: f32, col: Color32) {
         }
         _ => {
             p.circle_filled(c, h * 0.3, col);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buttons_remain_distinct_with_pet_in_a_corner() {
+        let area = Rect::from_min_size(Pos2::ZERO, vec2(420.0, 480.0));
+        let b = button(160.0);
+        for center in [area.left_top(), area.right_top(), area.left_bottom(), area.right_bottom()] {
+            let pts = place(center, 6, radius(160.0, b), b, area, &[]);
+            assert!(fits(&pts, area, b, &[]));
+            for (i, p) in pts.iter().enumerate() {
+                assert!(pts[..i].iter().all(|q| q.distance(*p) >= b));
+            }
         }
     }
 }

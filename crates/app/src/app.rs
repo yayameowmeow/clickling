@@ -117,56 +117,61 @@ fn apply_flags(st: &State) {
 }
 
 // ---------------------------------------------------------------------------
-// work areas (cached, physical px)
+// monitors (cached, physical px)
 // ---------------------------------------------------------------------------
 
-static AREAS: Mutex<(f64, Vec<platform::Rect>)> = Mutex::new((-10.0, Vec::new()));
+static MONITORS: Mutex<(f64, Vec<platform::Monitor>)> = Mutex::new((-10.0, Vec::new()));
 
-pub fn work_areas() -> Vec<platform::Rect> {
-    let mut g = AREAS.lock().unwrap();
+pub fn with_monitors<T>(f: impl FnOnce(&[platform::Monitor]) -> T) -> T {
+    let mut g = MONITORS.lock().unwrap();
     let t = now();
     if t - g.0 > 2.0 {
-        g.1 = platform::work_areas();
+        g.1 = platform::monitors();
         g.0 = t;
     }
-    g.1.clone()
+    f(&g.1)
 }
 
-/// Whether the screens' work areas are known (else [`area_at`] guesses).
-pub fn areas_known() -> bool {
-    !work_areas().is_empty()
+pub fn pixel_rect([x, y, w, h]: platform::Rect) -> Rect {
+    Rect::from_min_max(pos2(x as f32, y as f32), pos2((x + w) as f32, (y + h) as f32))
 }
 
-/// The work area under the point (points), in points.
-pub fn area_at(p: [f32; 2], ppp: f32) -> Rect {
-    let ppp = ppp.max(0.1) as f64;
-    let areas = work_areas();
-    let (x, y) = (p[0] as f64 * ppp, p[1] as f64 * ppp);
-    let a = areas
-        .iter()
-        .find(|a| x >= a[0] && y >= a[1] && x < a[0] + a[2] && y < a[1] + a[3])
-        .or_else(|| {
-            areas.iter().min_by(|a, b| {
-                let d = |r: &&platform::Rect| {
-                    let cx = x.clamp(r[0], r[0] + r[2]);
-                    let cy = y.clamp(r[1], r[1] + r[3]);
-                    (cx - x).powi(2) + (cy - y).powi(2)
-                };
-                d(a).total_cmp(&d(b))
+/// Use the monitor at the desktop origin for new pets, even when another
+/// monitor ends at x=0 or y=0.
+fn default_work_area(ppp: f32) -> Rect {
+    with_monitors(|monitors| {
+        let origin = pos2(0.5, 0.5);
+        monitors.iter()
+            .min_by(|a, b| {
+                let distance = |m: &platform::Monitor| pixel_rect(m.bounds).distance_sq_to_pos(origin);
+                distance(a).total_cmp(&distance(b))
             })
-        })
-        .copied()
-        .unwrap_or([0.0, 0.0, 1920.0, 1080.0]);
-    Rect::from_min_size(pos2((a[0] / ppp) as f32, (a[1] / ppp) as f32), vec2((a[2] / ppp) as f32, (a[3] / ppp) as f32))
+            .map(|m| pixel_rect(m.work) / ppp)
+            .unwrap_or_else(|| pixel_rect([0.0, 0.0, 1920.0, 1080.0]) / ppp)
+    })
 }
 
-/// Work area ∩ window, in window-local points.
+/// Give menus and bubbles the visible part of the window. Join adjacent
+/// work areas when they cover a rectangle, avoiding gaps on offset screens.
 pub fn work_area_local(pos: [f32; 2], size: [f32; 2], ppp: f32) -> Rect {
     let win = Rect::from_min_size(pos2(pos[0], pos[1]), vec2(size[0], size[1]));
-    let a = area_at([pos[0] + size[0] / 2.0, pos[1] + size[1] * 0.75], ppp);
-    let r = win.intersect(a);
-    let r = if r.is_positive() { r } else { win };
-    r.translate(-win.min.to_vec2())
+    let visible = with_monitors(|monitors| {
+        monitors.iter()
+            .map(|m| win.intersect(pixel_rect(m.work) / ppp))
+            .filter(Rect::is_positive)
+            .reduce(|a, b| {
+                let both = a.union(b);
+                if a.intersects(b) && (a.x_range() == b.x_range() || a.y_range() == b.y_range()) {
+                    both
+                } else if a.area() > b.area() {
+                    a
+                } else {
+                    b
+                }
+            })
+            .unwrap_or(win)
+    });
+    visible.translate(-win.min.to_vec2())
 }
 
 // ---------------------------------------------------------------------------
@@ -482,10 +487,14 @@ fn start_size(store: &clickling_core::store::Store, char_id: &str) -> f32 {
 }
 
 fn first_place(p: &mut Pet, ppp: f32) {
-    let a = area_at([0.0, 0.0], ppp);
     let (x, y) = match (p.cfg.x, p.cfg.y) {
-        (Some(x), Some(y)) => (x, y),
+        (Some(x), Some(y)) => {
+            let scale = p.cfg.position_ppp.unwrap_or(ppp) / ppp;
+            let at = p.geo.rescale_origin(pos2(x, y), scale);
+            (at.x, at.y)
+        }
         _ => {
+            let a = default_work_area(ppp);
             let n = p.cfg.id.trim_start_matches(|c: char| !c.is_ascii_digit()).parse::<f32>().unwrap_or(1.0);
             let x = a.max.x - p.geo.w * 0.5 - p.geo.size * (0.6 + 0.9 * (n - 1.0) % 4.0) - 40.0;
             let y = a.max.y - p.geo.h + p.geo.below - 8.0;
@@ -503,9 +512,7 @@ fn pet_frame(ui: &mut egui::Ui, pet: &PetRef, shared: &Arc<Shared>) {
     let mut p = pet.lock().unwrap();
     let now = now();
     let ppp = ctx.pixels_per_point();
-    if p.ppp <= 0.0 || p.t_started() == 0.0 {
-        p.ppp = ppp;
-    }
+    p.update_scale(ppp);
     if p.needs_first_place() {
         first_place(&mut p, ppp);
         platform::pet_hints(&p.title);
@@ -523,6 +530,7 @@ fn pet_frame(ui: &mut egui::Ui, pet: &PetRef, shared: &Arc<Shared>) {
     // window-drag key…), go from there instead of fighting it.
     p.seen = ctx.input(|i| i.viewport().outer_rect).map(|r| [r.min.x, r.min.y]);
     if !p.dragging()
+        && !p.pos_dirty
         && now - p.moved_at > 0.6
         && let Some(r) = ctx.input(|i| i.viewport().outer_rect)
     {
@@ -764,7 +772,7 @@ impl App {
             self.state.remember(&p.cfg);
             let (x, y) = (p.cfg.x, p.cfg.y);
             let (id, start) = (p.cfg.id.clone(), start_size(&self.shared.store, cid));
-            let mut cfg = crate::settings::PetCfg { id, char_id: cid.clone(), x, y, ..Default::default() };
+            let mut cfg = crate::settings::PetCfg { id, char_id: cid.clone(), x, y, position_ppp: p.cfg.position_ppp, ..Default::default() };
             self.state.recall_into(&mut cfg, start);
             p.cfg = cfg;
             p.char_dir = self.shared.store.dir_of(cid);

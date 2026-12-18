@@ -395,7 +395,7 @@ dependencies = [
 
 [[package]]
 name = "clickling"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "clickling-core",
  "core-graphics 0.25.0",
@@ -428,7 +428,7 @@ dependencies = [
 
 [[package]]
 name = "clickling-core"
-version = "1.0.1"
+version = "1.0.2"
 dependencies = [
  "aes-gcm",
  "base64",

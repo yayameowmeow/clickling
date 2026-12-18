@@ -6,9 +6,16 @@
 /// A rectangle in physical screen pixels: x, y, w, h.
 pub type Rect = [f64; 4];
 
+/// Pets can cross taskbars and panel edges. Keep menus and bubbles in the work area.
+#[derive(Clone, Copy, Debug)]
+pub struct Monitor {
+    pub bounds: Rect,
+    pub work: Rect,
+}
+
 #[cfg(target_os = "linux")]
 mod imp {
-    use super::Rect;
+    use super::{Monitor, Rect};
     use std::collections::HashMap;
     use std::sync::Mutex;
     use x11rb::connection::Connection;
@@ -134,7 +141,7 @@ mod imp {
         })
     }
 
-    pub fn work_areas() -> Vec<Rect> {
+    pub fn monitors() -> Vec<Monitor> {
         with(|x| {
             let wa = (|| {
                 let a = x.atom("_NET_WORKAREA")?;
@@ -146,13 +153,11 @@ mod imp {
             let mut out = Vec::new();
             for m in mons.monitors {
                 let r = [m.x as f64, m.y as f64, m.width as f64, m.height as f64];
-                out.push(match wa {
-                    Some(w) => intersect(r, w).unwrap_or(r),
-                    None => r,
-                });
+                let work = wa.and_then(|w| intersect(r, w)).unwrap_or(r);
+                out.push(Monitor { bounds: r, work });
             }
             if out.is_empty() {
-                out.extend(wa);
+                out.extend(wa.map(|work| Monitor { bounds: work, work }));
             }
             Some(out)
         })
@@ -225,7 +230,7 @@ mod imp {
 
 #[cfg(windows)]
 mod imp {
-    use super::Rect;
+    use super::Monitor;
     use windows_sys::Win32::Foundation::{LPARAM, POINT, RECT, TRUE};
     use windows_sys::core::BOOL;
     use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
@@ -239,18 +244,18 @@ mod imp {
     }
 
     unsafe extern "system" fn cb(m: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> BOOL {
-        let out = unsafe { &mut *(data as *mut Vec<Rect>) };
+        let out = unsafe { &mut *(data as *mut Vec<Monitor>) };
         let mut mi: MONITORINFO = unsafe { std::mem::zeroed() };
         mi.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
         if unsafe { GetMonitorInfoW(m, &mut mi) } != 0 {
-            let r = mi.rcWork;
-            out.push([r.left as f64, r.top as f64, (r.right - r.left) as f64, (r.bottom - r.top) as f64]);
+            let rect = |r: RECT| [r.left as f64, r.top as f64, (r.right - r.left) as f64, (r.bottom - r.top) as f64];
+            out.push(Monitor { bounds: rect(mi.rcMonitor), work: rect(mi.rcWork) });
         }
         TRUE
     }
 
-    pub fn work_areas() -> Vec<Rect> {
-        let mut out: Vec<Rect> = Vec::new();
+    pub fn monitors() -> Vec<Monitor> {
+        let mut out: Vec<Monitor> = Vec::new();
         unsafe { EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(cb), &mut out as *mut _ as LPARAM) };
         out
     }
@@ -275,7 +280,7 @@ mod imp {
 
 #[cfg(target_os = "macos")]
 mod imp {
-    use super::Rect;
+    use super::Monitor;
     use core_graphics::display::CGDisplay;
     use core_graphics::event::CGEvent;
     use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
@@ -286,14 +291,17 @@ mod imp {
         let p = e.location();
         Some([p.x, p.y])
     }
-    pub fn work_areas() -> Vec<Rect> {
+    pub fn monitors() -> Vec<Monitor> {
         CGDisplay::active_displays()
             .unwrap_or_default()
             .into_iter()
             .map(|d| {
                 let b = CGDisplay::new(d).bounds();
                 // Leave room for the menu bar and the Dock.
-                [b.origin.x, b.origin.y + 25.0, b.size.width, b.size.height - 25.0 - 70.0]
+                Monitor {
+                    bounds: [b.origin.x, b.origin.y, b.size.width, b.size.height],
+                    work: [b.origin.x, b.origin.y + 25.0, b.size.width, b.size.height - 25.0 - 70.0],
+                }
             })
             .collect()
     }
@@ -313,11 +321,11 @@ mod imp {
 
 #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
 mod imp {
-    use super::Rect;
+    use super::Monitor;
     pub fn cursor() -> Option<[f64; 2]> {
         None
     }
-    pub fn work_areas() -> Vec<Rect> {
+    pub fn monitors() -> Vec<Monitor> {
         Vec::new()
     }
     pub fn set_input_region(_title: &str, _rects: Option<&[[i32; 4]]>) -> bool {

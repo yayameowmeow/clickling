@@ -47,6 +47,50 @@ pub fn geometry(size: f32) -> Geometry {
     Geometry { size, side, bz, below, w: size + 2.0 * side, h: size + bz + below }
 }
 
+impl Geometry {
+    /// The character's center in the padded window, before any edge offset.
+    fn center(self) -> egui::Vec2 {
+        vec2(self.w * 0.5, self.bz + self.size * 0.5)
+    }
+
+    /// Preserve the character's physical center across display scale changes.
+    pub fn rescale_origin(self, origin: Pos2, ratio: f32) -> Pos2 {
+        (origin + self.center()) * ratio - self.center()
+    }
+
+    /// Return the native window origin and the drawing offset inside it.
+    fn placement(self, origin: Pos2, monitors: &[crate::platform::Monitor], ppp: f32) -> (Pos2, egui::Vec2) {
+        // Work in physical pixels so fractional scaling doesn't shift the
+        // remembered center by half a pixel on each monitor change.
+        let center = (origin + self.center()) * ppp;
+        let mut desktop = Rect::NOTHING;
+        let mut nearest = center;
+        let mut distance = f32::INFINITY;
+        for monitor in monitors {
+            let bounds = crate::app::pixel_rect(monitor.bounds);
+            desktop = desktop.union(bounds);
+            // Only the center must be on a real screen. Project points in
+            // gaps onto the nearest edge, leaving shared seams unrestricted.
+            let candidate = bounds.clamp(center);
+            let d = candidate.distance_sq(center);
+            if d < distance {
+                distance = d;
+                nearest = candidate;
+            }
+        }
+        if monitors.is_empty() {
+            return ((origin * ppp).round() / ppp, egui::Vec2::ZERO);
+        }
+
+        // Keep the padded window inside the virtual desktop where possible.
+        // Fitting it to one monitor would clip the other half at a seam.
+        let base = nearest.round() - self.center() * ppp;
+        let last = desktop.max - (vec2(self.w, self.h) * ppp).round();
+        let pos = base.min(last).max(desktop.min).round();
+        (pos / ppp, (base - pos) / ppp)
+    }
+}
+
 /// Things a pet asks the app to do.
 #[derive(Debug, Clone)]
 pub enum Request {
@@ -66,6 +110,25 @@ struct Loaded {
     font: Option<Vec<u8>>,
     /// Only new textures for the current size (see `Pet::rebuild`).
     rebuild: bool,
+}
+
+/// Read the button endpoint before any later motion in the same frame.
+/// winit reuses the last window-local position on button up. If the window
+/// moved since the last motion event, adding its new origin would move the
+/// pet twice. In that case keep the last drag placement.
+fn primary_button_pos(events: &[egui::Event], down: bool) -> Option<Pos2> {
+    let mut fresh = false;
+    let mut endpoint = None;
+    for event in events {
+        match event {
+            egui::Event::PointerMoved(_) => fresh = true,
+            egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, .. } if *pressed == down => {
+                endpoint = (down || fresh).then_some(*pos);
+            }
+            _ => {}
+        }
+    }
+    endpoint
 }
 
 #[derive(Default)]
@@ -152,9 +215,8 @@ pub struct Pet {
     pub vid: ViewportId,
     pub title: String,
     pub geo: Geometry,
-    /// Where the character's full window would go (points). The real window
-    /// is kept on the screen, so near an edge it sits elsewhere and the
-    /// character is drawn shifted inside it: window point = full-window point + `off`.
+    /// Drawing offset inside the window when its transparent padding
+    /// would extend beyond the desktop. Shared monitor edges need no offset.
     pub off: [f32; 2],
     /// Real window top-left in points.
     pub pos: [f32; 2],
@@ -383,8 +445,26 @@ impl Pet {
         self.placed = false;
     }
 
-    pub fn t_started(&self) -> f64 {
-        self.t_ms0
+    pub fn update_scale(&mut self, ppp: f32) {
+        if (ppp - self.ppp).abs() < 0.01 {
+            return;
+        }
+        let ratio = self.ppp / ppp;
+        self.ppp = ppp;
+        if self.placed {
+            let [x, y] = self.base_pos();
+            let at = self.geo.rescale_origin(pos2(x, y), ratio);
+            self.place(at.x, at.y);
+            self.pos_dirty = true;
+            self.shape_dirty = true;
+            if let Some(d) = &mut self.drag {
+                // The grab offset is in points. Only the global motion
+                // samples need converting, or a DPI change kicks the swing.
+                d.last_x *= ratio;
+                d.last_y *= ratio;
+            }
+        }
+        self.rebuild();
     }
 
     pub fn dragging(&self) -> bool {
@@ -745,28 +825,11 @@ impl Pet {
         [self.geo.w, self.geo.h]
     }
 
-    /// Put the character's full window at (x, y). Window managers keep
-    /// windows on the screen (and some refuse anything else), so the real
-    /// window stays inside the work area under the character and the
-    /// character moves inside it instead; the character itself stays on
-    /// that screen.
+    /// Put the character's full window at (x, y), including its transparent padding.
     pub fn place(&mut self, x: f32, y: f32) {
-        let g = self.geo;
-        let (x, y) = (x.round(), y.round());
-        if !crate::app::areas_known() {
-            // Screens unknown: don't invent edges; the window manager keeps
-            // the window on screen and the frame loop follows it.
-            self.set_off([0.0, 0.0]);
-            self.set_pos([x, y]);
-            return;
-        }
-        let area = crate::app::area_at([x + g.w / 2.0, y + g.bz + g.size / 2.0], self.ppp);
-        let fit = |v: f32, lo: f32, hi: f32| if hi < lo { lo } else { v.clamp(lo, hi) };
-        let x = fit(x, area.min.x - g.side, area.max.x - g.side - g.size).round();
-        let y = fit(y, area.min.y - g.bz, area.max.y - g.bz - g.size).round();
-        let pos = [fit(x, area.min.x, area.max.x - g.w).round(), fit(y, area.min.y, area.max.y - g.h).round()];
-        self.set_off([x - pos[0], y - pos[1]]);
-        self.set_pos(pos);
+        let (pos, off) = crate::app::with_monitors(|m| self.geo.placement(pos2(x, y), m, self.ppp));
+        self.set_off([off.x, off.y]);
+        self.set_pos([pos.x, pos.y]);
     }
 
     fn set_off(&mut self, off: [f32; 2]) {
@@ -785,6 +848,7 @@ impl Pet {
         let base = self.base_pos();
         self.cfg.x = Some(base[0]);
         self.cfg.y = Some(base[1]);
+        self.cfg.position_ppp = Some(self.ppp);
     }
 
     /// The window manager put the window somewhere else (or the user moved
@@ -1568,11 +1632,6 @@ impl Pet {
     #[allow(clippy::too_many_arguments)]
     pub fn frame(&mut self, ui: &mut egui::Ui, now: f64, tx: &Textures, shared: &crate::gfx::SharedRenderer, audio: &mut Audio, cursor: Option<[f32; 2]>) -> f64 {
         let ctx = ui.ctx().clone();
-        let ppp = ctx.pixels_per_point();
-        if (ppp - self.ppp).abs() > 0.01 {
-            self.ppp = ppp;
-            self.rebuild();
-        }
         if self.t_ms0 == 0.0 {
             self.t_ms0 = now;
             self.schedule_blink(now);
@@ -1593,17 +1652,7 @@ impl Pet {
                 i.pointer.delta() != egui::Vec2::ZERO,
             )
         });
-        // A frame may also include motion after the button event. Use the
-        // actual endpoints so leaving immediately after a drop can't pull the pet.
-        let button_pos = |down: bool| {
-            ui.input(|i| {
-                i.events.iter().rev().find_map(|event| match event {
-                    egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, .. }
-                        if *pressed == down => Some(*pos),
-                    _ => None,
-                })
-            })
-        };
+        let button_pos = |down| ui.input(|i| primary_button_pos(&i.events, down));
         let press_pos = pressed.then(|| button_pos(true).or(pointer)).flatten();
         let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
         let hover = ui.input(|i| i.pointer.hover_pos());
@@ -2255,7 +2304,11 @@ impl Pet {
             self.fx.paint(&ctx, &painter, &env);
         }
         // menu (never in captures)
-        let area = win;
+        let area = if self.menu.open {
+            crate::app::work_area_local(self.pos, self.win_size(), self.ppp)
+        } else {
+            win
+        };
         if self.capturing() {
             self.set_hot("menu", None);
         } else if let Some(r) = self.menu.paint(&painter, area, now) {
@@ -2563,6 +2616,79 @@ fn bubble_family(c: &Obj) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn monitor(bounds: crate::platform::Rect) -> crate::platform::Monitor {
+        let [x, y, w, h] = bounds;
+        crate::platform::Monitor { bounds, work: [x, y, w, h - 40.0] }
+    }
+
+    #[test]
+    fn crosses_horizontal_and_vertical_seams_one_pixel_at_a_time() {
+        let g = geometry(160.0);
+        let main = monitor([0.0, 0.0, 1920.0, 1080.0]);
+        let left = monitor([-1280.0, 80.0, 1280.0, 1024.0]);
+        let below = monitor([0.0, 1080.0, 1920.0, 1080.0]);
+        for step in -100..=100 {
+            let n = step as f32;
+            for (other, center) in [(left, pos2(n, 500.0)), (below, pos2(880.0, 1080.0 + n))] {
+                let origin = center - g.center();
+                let (pos, off) = g.placement(origin, &[main, other], 1.0);
+                assert_eq!(pos, origin);
+                assert_eq!(off, egui::Vec2::ZERO);
+            }
+        }
+    }
+
+    #[test]
+    fn outer_edges_stop_at_character_center_and_restore_there() {
+        let g = geometry(160.0);
+        let monitors = [monitor([0.0, 0.0, 1280.0, 720.0])];
+        for (requested, expected) in [
+            (pos2(-30.0, 240.0), pos2(0.0, 240.0)),
+            (pos2(1330.0, 240.0), pos2(1280.0, 240.0)),
+            (pos2(320.0, -40.0), pos2(320.0, 0.0)),
+            (pos2(320.0, 760.0), pos2(320.0, 720.0)),
+            (pos2(-50.0, 800.0), pos2(0.0, 720.0)),
+        ] {
+            let (pos, off) = g.placement(requested - g.center(), &monitors, 1.0);
+            assert_eq!(pos + off + g.center(), expected);
+            assert!(pos.x >= 0.0 && pos.x + g.w <= 1280.0);
+            assert!(pos.y >= 0.0 && pos.y + g.h <= 720.0);
+            assert_eq!(g.placement(pos + off, &monitors, 1.0), (pos, off));
+        }
+    }
+
+    #[test]
+    fn gaps_use_nearest_real_display_and_unknown_screens_stay_unrestricted() {
+        let g = geometry(160.0);
+        let screens = [monitor([0.0, 0.0, 1280.0, 900.0]), monitor([1280.0, 300.0, 1024.0, 768.0])];
+        let origin = pos2(1650.0, 220.0) - g.center();
+        let (pos, off) = g.placement(origin, &screens, 1.0);
+        assert_eq!(pos + off + g.center(), pos2(1650.0, 300.0));
+        assert_eq!(g.placement(origin, &[], 1.0), (origin, egui::Vec2::ZERO));
+    }
+
+    #[test]
+    fn changing_display_scale_preserves_physical_center() {
+        let g = geometry(160.0);
+        let screens = [monitor([0.0, 0.0, 1920.0, 1080.0]), monitor([1920.0, 0.0, 2560.0, 1440.0])];
+        let center = pos2(1920.0, 625.0);
+        for ppp in [1.0, 1.25, 1.5, 2.0] {
+            let origin = g.rescale_origin(center - g.center(), 1.0 / ppp);
+            let (pos, off) = g.placement(origin, &screens, ppp);
+            assert!(((pos + off + g.center()) * ppp).distance(center) < 0.01);
+        }
+    }
+
+    #[test]
+    fn release_ignores_stale_window_coordinates_and_later_motion() {
+        use egui::Event::{PointerButton, PointerMoved};
+        let pos = pos2(150.0, 300.0);
+        let up = PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() };
+        let later = PointerMoved(pos2(240.0, 300.0));
+        assert_eq!(primary_button_pos(&[up.clone(), later.clone()], false), None);
+        assert_eq!(primary_button_pos(&[PointerMoved(pos), up, later], false), Some(pos));
+    }
 
     #[test]
     fn landing_keeps_the_feet_anchored_and_settles_after_a_quick_regrab() {

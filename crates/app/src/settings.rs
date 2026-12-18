@@ -15,6 +15,8 @@ pub struct PetCfg {
     /// Window top-left in points; `None` = resting spot.
     pub x: Option<f32>,
     pub y: Option<f32>,
+    /// Scale at the last placement. Older profiles use the launch scale.
+    pub position_ppp: Option<f32>,
     pub size: f32,
     pub flip: bool,
     pub lock: bool,
@@ -34,6 +36,7 @@ impl Default for PetCfg {
             char_id: "default".into(),
             x: None,
             y: None,
+            position_ppp: None,
             size: 160.0,
             flip: false,
             lock: false,
