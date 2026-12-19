@@ -10,6 +10,8 @@ use egui::vec2;
 pub mod tracking;
 
 type Point = [f32; 2];
+const WAKE_DISTANCE_PX: f32 = 32.;
+
 fn distance(a: Point, b: Point) -> f32 {
     (a[0] - b[0]).hypot(a[1] - b[1])
 }
@@ -26,9 +28,9 @@ fn gaze_offset(eye: &Eye, rig: &Eyes, face: Point, point: Point, screen: Affine,
         let delta = vec2(point[0] - origin[0], point[1] - origin[1]);
         delta.normalized() * (distance(screen.apply(origin), cursor) / rig.full_travel).min(1.)
     };
-    let rest = [eye.pupil.x, eye.pupil.y];
-    let mut gaze = aim(rest);
-    let inward = vec2(face[0] - rest[0], face[1] - rest[1]);
+    let center = eye.center();
+    let mut gaze = aim(center);
+    let inward = vec2(face[0] - center[0], face[1] - center[1]);
     let half = inward.length();
     if half > 0.001 {
         // Along the eye line, release the inward pull at either pupil.
@@ -47,7 +49,10 @@ fn gaze_offset(eye: &Eye, rig: &Eyes, face: Point, point: Point, screen: Affine,
         }
     }
     let bounded = gaze / gaze.length().max(1.);
-    [eye.travel[0] * bounded.x, eye.travel[1] * bounded.y]
+    // Draw offsets are relative to the resting sprite. Include this shift
+    // only while tracking so the same easing handles returning to rest.
+    let [dx, dy] = eye.center_offset();
+    [dx + eye.travel[0] * bounded.x, dy + eye.travel[1] * bounded.y]
 }
 
 #[derive(Default)]
@@ -83,8 +88,9 @@ impl Gaze {
         let mut count = 0.;
         for e in &rig.eyes {
             if !e.pupil.file.is_empty() && e.poses.contains(&true) {
-                sum[0] += e.pupil.x;
-                sum[1] += e.pupil.y;
+                let [x, y] = e.center();
+                sum[0] += x;
+                sum[1] += y;
                 count += 1.;
             }
         }
@@ -93,15 +99,22 @@ impl Gaze {
         }
         let face = sum.map(|x| x / count);
         self.center = screen.apply(face);
-        if self.previous != self.cursor {
+        let idle_after = rig.idle_ms as f64 / 1000.;
+        // After inactivity, keep the last accepted cursor position fixed.
+        // Small steps can move 32 px away, but jitter in place cannot.
+        let idle_jitter = idle_after > 0.
+            && !self.outside
+            && now >= self.changed + idle_after
+            && self.previous.zip(self.cursor).is_some_and(|(at, p)| distance(at, p) < WAKE_DISTANCE_PX);
+        if self.previous != self.cursor && !idle_jitter {
             self.previous = self.cursor;
             self.changed = now;
         }
-        let mut target = self.cursor;
+        let mut target = self.previous;
         if let Some(p) = target {
             let radius = rig.radius * if self.outside { 0.95 } else { 1. };
             self.outside = radius > 0. && distance(self.center, p) > radius;
-            let timeout = self.changed + rig.idle_ms as f64 / 1000.;
+            let timeout = self.changed + idle_after;
             if self.outside || (rig.idle_ms > 0. && now >= timeout) {
                 target = None;
             } else if rig.idle_ms > 0. {
@@ -232,7 +245,7 @@ mod tests {
         let c = serde_json::from_str(include_str!("../assets/sproutling/eyes/overrides.json")).unwrap();
         let mut rig = Eyes::parse(&c).unwrap();
         rig.follow_ms = 0.;
-        assert_eq!(rig.convergence, 50.);
+        assert_eq!(rig.convergence, 70.);
         let mut g = Gaze::default();
         for art in [
             Affine::scale(2. / 3., 2. / 3.),
@@ -245,12 +258,44 @@ mod tests {
                 let [left, right] = g.offsets[..] else {
                     panic!("Expected two pupils")
                 };
-                assert!((left[0] - 7.).abs() < 0.001 && (right[0] + 7.).abs() < 0.001, "y={y}");
-                assert!(left[1] > previous, "y={y}");
-                previous = left[1];
+                let [lx, ly] = rig.eyes[0].center_offset();
+                let [rx, ry] = rig.eyes[1].center_offset();
+                assert!((left[0] - lx - 9.8).abs() < 0.001 && (right[0] - rx + 9.8).abs() < 0.001, "y={y}");
+                let vertical = left[1] - ly;
+                assert!((vertical - (right[1] - ry)).abs() < 0.001);
+                assert!(vertical > previous, "y={y}");
+                if y == 240 {
+                    assert!(vertical.abs() < 0.001);
+                }
+                previous = vertical;
             }
             assert!(previous > 0.);
         }
+    }
+
+    #[test]
+    fn sproutling_aims_from_eye_centers_and_returns_to_the_painted_expression() {
+        let c = serde_json::from_str(include_str!("../assets/sproutling/eyes/overrides.json")).unwrap();
+        let mut rig = Eyes::parse(&c).unwrap();
+        rig.follow_ms = 0.;
+        rig.delay_ms = 0.;
+        rig.return_ms = 0.;
+        let mut g = Gaze::default();
+        let mut positions = |cursor| {
+            g.cursor = Some(cursor);
+            g.step(&rig, 1., [0.; 2], Affine::IDENTITY, false);
+            assert_eq!(g.center, [300., 240.]);
+            [0, 1].map(|i| {
+                let s = &rig.eyes[i].pupil;
+                [s.x + g.offsets[i][0], s.y + g.offsets[i][1]]
+            })
+        };
+        assert_eq!(positions([0., 240.]), [[248., 240.], [324., 240.]]);
+        assert_eq!(positions([600., 240.]), [[276., 240.], [352., 240.]]);
+        for [_, y] in positions([300., 300.]) {
+            assert!(y > 240.);
+        }
+        assert_eq!(positions([300., 641.]), [[268., 233.], [332., 233.]]);
     }
 
     #[test]
@@ -267,6 +312,65 @@ mod tests {
             assert!((x - 12.).abs() < 0.001 && y.abs() < 0.001);
         }
     }
+    #[test]
+    fn inactivity_wakes_at_32_screen_pixels_from_a_fixed_point() {
+        let mut rig = pair();
+        rig.idle_ms = 2000.;
+        rig.delay_ms = 300.;
+        rig.return_ms = 0.;
+        for scale in [0.25, 1., 2.] {
+            let art = Affine::scale(-scale, scale);
+            let origin = [-1200., -780.];
+            let mut g = Gaze::default();
+            let step = |g: &mut Gaze, t, x: f32, y: f32| {
+                g.cursor = Some([origin[0] - 300. * scale + x, origin[1] + 300. * scale + y]);
+                g.step(&rig, t, origin, art, false);
+            };
+            step(&mut g, 0., -1., 0.);
+            step(&mut g, 1., 0., 0.);
+            assert_eq!(g.deadline, 3.); // Even a 1 px move counts while active.
+            let first = g.offsets.clone();
+            step(&mut g, 3., 0., 0.);
+            step(&mut g, 3.1, 1., 0.);
+            assert_eq!(g.offsets, first);
+            assert_eq!(g.deadline, 3.3); // Jitter doesn't restart the return delay.
+            for x in [-24., 24., -24., 0., 8., 16., 24., 31.] {
+                step(&mut g, 4., x, 0.);
+                assert_eq!(g.offsets, [[0.; 2]; 2]);
+                assert!(!g.moving && g.deadline.is_infinite());
+            }
+            step(&mut g, 5., 32., 0.);
+            assert_ne!(g.offsets, [[0.; 2]; 2]);
+            assert_eq!(g.deadline, 7.);
+            step(&mut g, 7., 32., 0.);
+            step(&mut g, 8., 54., 22.); // 31.1 px from the new idle point.
+            assert_eq!(g.offsets, [[0.; 2]; 2]);
+            step(&mut g, 9., 55., 23.);
+            assert_ne!(g.offsets, [[0.; 2]; 2]);
+        }
+    }
+
+    #[test]
+    fn inactivity_threshold_does_not_block_range_reentry_or_disabled_timeout() {
+        let mut rig = pair();
+        rig.radius = 100.;
+        rig.idle_ms = 500.;
+        rig.delay_ms = 0.;
+        rig.return_ms = 0.;
+        let mut g = Gaze::default();
+        g.cursor = Some([401., 300.]);
+        g.step(&rig, 1., [0.; 2], Affine::IDENTITY, false);
+        g.cursor = Some([394., 300.]);
+        g.step(&rig, 2., [0.; 2], Affine::IDENTITY, false);
+        assert_ne!(g.offsets, [[0.; 2]; 2]);
+        g.step(&rig, 3., [0.; 2], Affine::IDENTITY, false);
+        assert_eq!(g.offsets, [[0.; 2]; 2]);
+        rig.idle_ms = 0.;
+        g.cursor = Some([395., 300.]);
+        g.step(&rig, 4., [0.; 2], Affine::IDENTITY, false);
+        assert_ne!(g.offsets, [[0.; 2]; 2]);
+    }
+
     #[test]
     fn delay_reentry_inactivity_and_settling() {
         let mut r = pair();

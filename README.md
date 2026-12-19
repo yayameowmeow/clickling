@@ -32,6 +32,9 @@ BUG Clicker's authors, and ships none of its art.
 - **Cursor-following eyes.** Choose **Sproutling (eyes)** on the **Desktop**
   tab to try it. In **Character studio → Eyes**, place the sclera and pupil,
   adjust travel and convergence, and choose when the eyes return to rest.
+  Under **Pupil**, enable **Separate tracking center** to place the resting
+  pupil and the center of its movement independently. Select **Rest** or
+  **Tracking center** and drag in the preview to position it.
 - **Rig parts.** Springy hair strands, tails and ears with physics, plus extra
   layers and small "dolls" that sit on the character.
 - **Speech bubbles.** Normal, shout, thought and memory styles, plus your own

@@ -60,6 +60,10 @@ impl Sprite {
 pub struct Eye {
     pub mask: Sprite,
     pub pupil: Sprite,
+    /// Center of the travel ellipse in head coordinates. The pupil sprite
+    /// itself always describes the resting expression, including for export.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tracking_center: Option<[f32; 2]>,
     pub overlay: Sprite,
     pub invisible_mask: bool,
     pub travel: [f32; 2],
@@ -70,6 +74,7 @@ impl Default for Eye {
         Self {
             mask: Sprite::default(),
             pupil: Sprite::default(),
+            tracking_center: None,
             overlay: Sprite::default(),
             invisible_mask: false,
             travel: [12., 12.],
@@ -78,9 +83,19 @@ impl Default for Eye {
     }
 }
 impl Eye {
+    pub fn center(&self) -> [f32; 2] {
+        self.tracking_center.unwrap_or([self.pupil.x, self.pupil.y])
+    }
+
+    pub fn center_offset(&self) -> [f32; 2] {
+        let [x, y] = self.center();
+        [x - self.pupil.x, y - self.pupil.y]
+    }
+
     pub fn mirrored(&self, shared_mask: bool) -> Self {
         let mut other = self.clone();
         other.pupil.mirror();
+        other.tracking_center = self.tracking_center.map(|[x, y]| [CANVAS - x, y]);
         if !shared_mask {
             other.mask.mirror();
             other.overlay.mirror();
@@ -143,6 +158,11 @@ impl Eyes {
         e.delay_ms = e.delay_ms.clamp(0., 60000.);
         e.idle_ms = e.idle_ms.clamp(0., 600000.);
         for eye in &mut e.eyes {
+            if let Some(center) = &mut eye.tracking_center {
+                for v in center {
+                    *v = v.clamp(-600., 1200.);
+                }
+            }
             for v in &mut eye.travel {
                 *v = v.clamp(0., CANVAS);
             }
@@ -391,6 +411,20 @@ mod tests {
         }
     }
     #[test]
+    fn tracking_center_is_optional_and_mirrors_with_the_pupil() {
+        let mut e = rig().eyes.remove(0);
+        assert_eq!(e.center(), [150., 300.]);
+        assert!(json!(e).get("trackingCenter").is_none());
+        e.tracking_center = Some([130., 320.]);
+        for shared in [true, false] {
+            let mirrored = e.mirrored(shared);
+            assert_eq!(mirrored.center(), [470., 320.]);
+            assert_eq!(mirrored.center_offset(), [20., 20.]);
+            assert_eq!(mirrored.mirrored(shared), e);
+        }
+    }
+
+    #[test]
     fn clips_partial_alpha_and_shared_mask_once() {
         let mut r = rig();
         let mut mask = Pixmap::new(4, 4).unwrap();
@@ -429,7 +463,8 @@ mod tests {
         }
         let export = || bundle::build(&store, std::slice::from_ref(&id), &Default::default()).unwrap();
         assert!(export()["characters"][0].get(KEY).is_none());
-        let r = Eyes { convergence: 72., ..rig() };
+        let mut r = Eyes { convergence: 72., ..rig() };
+        r.eyes[0].tracking_center = Some([300., 100.]);
         image.fill(tiny_skia::Color::BLACK);
         std::fs::write(store.dir_of(&id).join("eye_m.png"), image.encode_png().unwrap()).unwrap();
         image.fill(tiny_skia::Color::WHITE);
@@ -460,6 +495,8 @@ mod tests {
         let imported = Eyes::parse(&c).unwrap();
         assert_eq!(store.slot_image(&new, &c, "head1").unwrap(), base);
         assert_eq!(imported.eyes[0].mask, imported.eyes[1].mask);
+        assert_eq!(imported.eyes[0].tracking_center, Some([300., 100.]));
+        assert_eq!(imported.eyes[1].tracking_center, None);
         assert_eq!(imported.eyes[1].pupil.x, 450.);
         assert_eq!(imported.convergence, 72.);
         for name in imported.files() {

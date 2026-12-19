@@ -13,6 +13,7 @@ pub(super) struct Editor {
     id: String,
     selected: usize,
     layer: usize,
+    edit_center: bool,
     test: bool,
     gaze: crate::eyes::Gaze,
     separate: bool,
@@ -46,11 +47,12 @@ impl Editor {
         let (rect, response) = ui.allocate_exact_size(vec2(side, side), egui::Sense::drag());
         let scale = side / 600.;
         let idx = self.selected;
+        let centering = self.layer == 1 && self.edit_center && rig.eyes[idx].tracking_center.is_some();
         if response.dragged() && !self.test {
             let d = response.drag_delta() / scale;
-            let s = sprite(&mut rig.eyes[idx], self.layer);
-            s.x = (s.x + d.x).clamp(-600., 1200.);
-            s.y = (s.y + d.y).clamp(-600., 1200.);
+            let (x, y) = position(&mut rig.eyes[idx], self.layer, centering);
+            *x = (*x + d.x).clamp(-600., 1200.);
+            *y = (*y + d.y).clamp(-600., 1200.);
             if !self.separate {
                 sync_shared(before, rig, idx, self.layer);
             }
@@ -74,6 +76,12 @@ impl Editor {
         } else if self.gaze.deadline.is_finite() {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64((self.gaze.deadline - now).max(0.)));
+        }
+        if centering && !self.test {
+            // Show the neutral points of travel while placing a center.
+            for (offset, eye) in self.gaze.offsets.iter_mut().zip(&rig.eyes) {
+                *offset = eye.center_offset();
+            }
         }
         let offsets = &self.gaze.offsets;
         let head = HEADS[self.pose];
@@ -125,7 +133,8 @@ impl Editor {
         );
         let e = &rig.eyes[idx];
         if !self.test && e.poses[self.pose] {
-            let origin = rect.min + vec2(e.pupil.x, e.pupil.y) * scale;
+            let [x, y] = e.center();
+            let origin = rect.min + vec2(x, y) * scale;
             let tint = Color32::from_rgb(255, 148, 60);
             paint.circle_filled(origin, 2., tint);
             paint.add(egui::epaint::EllipseShape::stroke(
@@ -138,10 +147,23 @@ impl Editor {
             ui.weak("This pose has no head picture.");
         } else if self.test {
             ui.weak("Move here to test a 600 px character.");
+        } else if centering {
+            ui.weak("Drag to place the tracking center.");
+        } else if self.layer == 1 && e.tracking_center.is_some() {
+            ui.weak("Drag to set rest. Orange shows pupil travel.");
         } else {
             ui.weak(format!("Drag to place the {}.", LAYERS[self.layer].to_lowercase()));
         }
     }
+}
+
+fn position(e: &mut Eye, layer: usize, edit_center: bool) -> (&mut f32, &mut f32) {
+    if layer == 1 && edit_center {
+        let [x, y] = e.tracking_center.get_or_insert([e.pupil.x, e.pupil.y]);
+        return (x, y);
+    }
+    let s = sprite(e, layer);
+    (&mut s.x, &mut s.y)
 }
 
 fn set(st: &mut Studio, shared: &Shared, pets: &[PetRef], id: &str, rig: &Eyes) {
@@ -337,7 +359,9 @@ pub(super) fn tab(ui: &mut Ui, st: &mut Studio, shared: &Arc<Shared>, state: &mu
                             ui.selectable_value(&mut ed.pose, i, *label);
                         }
                     });
-                ui.checkbox(&mut ed.test, "Test gaze");
+                if ui.checkbox(&mut ed.test, "Test gaze").changed() {
+                    ed.gaze = Default::default();
+                }
             });
             ed.preview(ui, shared, c, &mut rig, &before);
             let ui = &mut cols[1];
@@ -356,6 +380,7 @@ pub(super) fn tab(ui: &mut Ui, st: &mut Studio, shared: &Arc<Shared>, state: &mu
             if !ed.separate {
                 link = Some((ed.selected, ed.layer));
             }
+            let mut cleared = false;
             let s = sprite(e, ed.layer);
             ui.horizontal_wrapped(|ui| {
                 choose = ui.button(if s.file.is_empty() { "Choose PNG…" } else { "Replace PNG…" }).clicked();
@@ -368,14 +393,38 @@ pub(super) fn tab(ui: &mut Ui, st: &mut Studio, shared: &Arc<Shared>, state: &mu
                     }
                     if ui.button("Clear").clicked() {
                         *s = Sprite::default();
+                        cleared = true;
                     }
                 }
             });
-            if !s.file.is_empty() {
+            let has_image = !s.file.is_empty();
+            if cleared && ed.layer == 1 {
+                e.tracking_center = None;
+            }
+            if has_image {
+                if ed.layer == 1 {
+                    let mut independent = e.tracking_center.is_some();
+                    if ui.checkbox(&mut independent, "Separate tracking center")
+                        .on_hover_text("Keep a different resting expression when the cursor leaves the tracking radius.")
+                        .changed()
+                    {
+                        e.tracking_center = independent.then_some([e.pupil.x, e.pupil.y]);
+                        ed.edit_center = independent;
+                    }
+                    if independent {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.selectable_value(&mut ed.edit_center, false, "Rest");
+                            ui.selectable_value(&mut ed.edit_center, true, "Tracking center");
+                        });
+                    }
+                }
+                let centering = ed.edit_center && e.tracking_center.is_some();
+                let (x, y) = position(e, ed.layer, centering);
                 ui.horizontal_wrapped(|ui| {
-                    number(ui, "X", &mut s.x, -600., 1200.);
-                    number(ui, "Y", &mut s.y, -600., 1200.);
+                    number(ui, "X", x, -600., 1200.);
+                    number(ui, "Y", y, -600., 1200.);
                 });
+                let s = sprite(e, ed.layer);
                 ui.horizontal_wrapped(|ui| {
                     number(ui, "Width", &mut s.w, 0.1, 1800.);
                     number(ui, "Height", &mut s.h, 0.1, 1800.);
@@ -429,7 +478,7 @@ pub(super) fn tab(ui: &mut Ui, st: &mut Studio, shared: &Arc<Shared>, state: &mu
             });
             ui.horizontal_wrapped(|ui| {
                 number(ui, "Rest after inactivity (ms)", &mut rig.idle_ms, 0., 600000.);
-                ui.weak("0 = stay focused");
+                ui.weak("0 = stay focused").on_hover_text("After inactivity, move the cursor 32 px from where it stopped to wake the eyes.");
             });
         });
     });
@@ -455,6 +504,22 @@ pub(super) fn tab(ui: &mut Ui, st: &mut Studio, shared: &Arc<Shared>, state: &mu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editing_the_center_does_not_move_the_resting_pupil_or_shared_mask() {
+        let mut eye = Eye::default();
+        eye.tracking_center = Some([262., 240.]);
+        let (x, y) = position(&mut eye, 1, true);
+        *x += 3.;
+        *y -= 2.;
+        assert_eq!(eye.center(), [265., 238.]);
+        assert_eq!(eye.pupil, Sprite::default());
+        let (x, _) = position(&mut eye, 1, false);
+        *x = 268.;
+        assert_eq!(eye.center(), [265., 238.]);
+        assert_eq!(eye.pupil.x, 268.);
+        assert_eq!(eye.mask, Sprite::default());
+    }
 
     #[test]
     fn shared_sclera_tracks_edits_without_moving_pupils() {

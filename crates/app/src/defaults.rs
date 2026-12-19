@@ -99,7 +99,7 @@ mod tests {
         assert_eq!(store.read(variant)["name"], "Sproutling (eyes)");
         assert!(Eyes::parse(&store.read("Sproutling")).is_none());
         let rig = Eyes::parse(&store.read(variant)).unwrap();
-        assert_eq!((rig.radius, rig.convergence), (400., 50.));
+        assert_eq!((rig.radius, rig.convergence, rig.idle_ms), (400., 70., 2000.));
         assert_eq!(rig.eyes.len(), 2);
         assert!(rig.eyes.iter().all(|e| e.pupil.angle == 0.));
 

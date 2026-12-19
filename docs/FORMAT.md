@@ -106,21 +106,23 @@ sclera image with both eye openings and one pupil image reused twice.
     "follow": true,
     "radius": 400,
     "fullTravel": 250,
-    "convergence": 50,
+    "convergence": 70,
     "followMs": 80,
     "delayMs": 300,
     "returnMs": 400,
-    "idleMs": 0,
+    "idleMs": 2000,
     "eyes": [
       {
         "mask": { "file": "eye_mask.png", "x": 300, "y": 240, "w": 120, "h": 64 },
         "pupil": { "file": "eye_pupil.png", "x": 268, "y": 233, "w": 22, "h": 41, "angle": 0 },
+        "trackingCenter": [262, 240],
         "travel": [14, 17],
         "poses": [true, false, false, true, true]
       },
       {
         "mask": { "file": "eye_mask.png", "x": 300, "y": 240, "w": 120, "h": 64 },
         "pupil": { "file": "eye_pupil.png", "x": 332, "y": 233, "w": 22, "h": 41, "angle": 0, "flip": true },
+        "trackingCenter": [338, 240],
         "travel": [14, 17],
         "poses": [true, false, false, true, true]
       }
@@ -141,17 +143,23 @@ sclera image with both eye openings and one pupil image reused twice.
   the mask artwork while keeping the clipping. Omit the mask for an
   unclipped pupil. An optional `overlay` sprite stays fixed above the pupils.
   Identical masks and overlays are drawn once. Up to 64 eyes are supported.
-- `travel` sets the horizontal and vertical radii of the pupil's movement
-  ellipse in artwork units. `radius` is the tracking range from the face in
-  desktop pixels (0 means unlimited). `fullTravel` sets the distance in
-  pixels from a pupil at which it reaches its limit.
+- The pupil sprite's `x` and `y` define its resting position. Each eye can
+  set `trackingCenter` to an absolute `[x, y]` on the same 600 × 600 canvas.
+  When omitted, the resting position doubles as the tracking center.
+- `travel` sets the horizontal and vertical radii around the tracking center
+  in artwork units. `radius` measures the range in desktop pixels from the
+  mean of the tracking centers (0 means unlimited). `fullTravel` sets the
+  distance in pixels from each eye's tracking center at which it reaches
+  its limit.
 - `convergence` sets the percentage of travel toward the face center when
   the cursor is between the pupils (0–100, default 50). The eyes stay
   turned inward as the cursor moves down the middle of the face. The
   effect fades toward either pupil and beyond the face.
 - The timing values are milliseconds. `followMs` and `returnMs` control
   smoothing. `delayMs` pauses before returning. `idleMs` sets the optional
-  inactivity timeout (0 keeps following a stationary pointer). Setting
+  inactivity timeout (0 keeps following a stationary pointer). After that
+  timeout, tracking resumes when the pointer moves at least 32 desktop
+  pixels from where it stopped and is within tracking range. Setting
   `follow` to false preserves the resting artwork.
 
 In a `.cvclk`, the ordinary head images include the resting eyes so BUG
