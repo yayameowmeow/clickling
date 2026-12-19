@@ -17,6 +17,7 @@ use std::sync::{Arc, Mutex};
 
 type PetRef = Arc<Mutex<Pet>>;
 
+mod eyes;
 mod frames;
 mod sections;
 
@@ -35,6 +36,7 @@ pub enum Page {
 pub enum CharTab {
     #[default]
     Images,
+    Eyes,
     Parts,
     Motion,
     Pats,
@@ -48,6 +50,7 @@ pub enum CharTab {
 pub struct Studio {
     pub page: Page,
     tab: CharTab,
+    eye_editor: eyes::Editor,
     /// Character being edited.
     cur: String,
     /// Working copy of the character, flushed to disk after edits settle.
@@ -507,6 +510,9 @@ impl Studio {
             let mut p = p.lock().unwrap();
             if p.cfg.char_id == id {
                 p.ch.insert(k.to_string(), v.clone());
+                if k == clickling_core::eyes::KEY {
+                    p.eyes = clickling_core::eyes::Eyes::parse(&p.ch);
+                }
                 p.rebuild();
             }
         }
@@ -580,6 +586,9 @@ fn deliver(ev: &remind::Event, state: &State, pets: &[PetRef], shared: &Shared) 
 
 pub fn show(ui: &mut Ui, st: &mut Studio, shared: &Arc<Shared>, state: &mut State, pets: &[PetRef]) -> Vec<Action> {
     let mut actions = Vec::new();
+    if st.page != Page::Character || st.tab != CharTab::Eyes {
+        st.eye_editor.clear_preview();
+    }
     st.poll_dialog(ui.ctx(), shared, state, pets, &mut actions);
     st.poll_jobs(ui.ctx(), shared, pets, &mut actions);
     if st.dialog.is_some() {
@@ -911,7 +920,7 @@ const SLOT_GROUPS: [(&str, bool, usize, usize, usize); 5] = [
     ("Speech bubble corners and skin", false, 31, 36, 5),
 ];
 
-fn character(ui: &mut Ui, st: &mut Studio, shared: &Arc<Shared>, _state: &mut State, pets: &[PetRef], actions: &mut Vec<Action>) {
+fn character(ui: &mut Ui, st: &mut Studio, shared: &Arc<Shared>, state: &mut State, pets: &[PetRef], actions: &mut Vec<Action>) {
     let chars = shared.store.list();
     if st.cur.is_empty() || !chars.iter().any(|c| c.0 == st.cur) {
         st.cur = pets.first().map(|p| p.lock().unwrap().cfg.char_id.clone()).or_else(|| chars.first().map(|c| c.0.clone())).unwrap_or_default();
@@ -973,6 +982,7 @@ fn character(ui: &mut Ui, st: &mut Studio, shared: &Arc<Shared>, _state: &mut St
     ui.horizontal_wrapped(|ui| {
         for (t, l) in [
             (CharTab::Images, "Pictures"),
+            (CharTab::Eyes, "Eyes"),
             (CharTab::Parts, "Parts"),
             (CharTab::Motion, "Motion"),
             (CharTab::Pats, "Pats"),
@@ -988,6 +998,7 @@ fn character(ui: &mut Ui, st: &mut Studio, shared: &Arc<Shared>, _state: &mut St
     });
     ui.separator();
     match st.tab {
+        CharTab::Eyes => eyes::tab(ui, st, shared, state, pets, &id, &c, edit_locked, actions),
         CharTab::Images => images_tab(ui, st, shared, pets, &id, &c, edit_locked, actions),
         CharTab::Parts => parts_tab(ui, st, shared, pets, &id, &c, edit_locked, actions),
         CharTab::Motion => sections::motion_tab(ui, st, shared, pets, &id, &c, edit_locked),

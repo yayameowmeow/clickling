@@ -10,5 +10,7 @@ pub mod rig;
 pub mod wordcheck;
 pub mod bundle;
 pub mod store;
+pub mod sproutling;
 pub mod transitions;
 pub mod tweens;
+pub mod eyes;

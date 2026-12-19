@@ -385,11 +385,15 @@ pub fn typing_reach() -> TypingReach {
     }
 }
 
+pub fn kde_session() -> bool {
+    std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case("KDE")))
+}
+
 fn typing_reach_now() -> TypingReach {
     if !wayland_session() {
         return TypingReach::All;
     }
-    let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|p| p.eq_ignore_ascii_case("KDE")));
+    let kde = kde_session();
     if !kde {
         return TypingReach::X11AppsOnly { kde: false };
     }

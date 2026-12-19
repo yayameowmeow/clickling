@@ -207,6 +207,8 @@ struct Pat {
 pub struct Pet {
     pub cfg: PetCfg,
     pub ch: Obj,
+    pub eyes: Option<clickling_core::eyes::Eyes>,
+    pub gaze: crate::eyes::Gaze,
     pub char_dir: PathBuf,
     pub assets: Option<CharAssets>,
     loading: Option<Receiver<Loaded>>,
@@ -356,11 +358,14 @@ impl Pet {
         let geo = geometry(cfg.size);
         let id = cfg.char_id.clone();
         let title = format!("Clickling · {}", cfg.id);
+        let ch = store.read(&id);
         let mut p = Pet {
             vid: ViewportId::from_hash_of(("pet", &cfg.id)),
             title,
             char_dir: store.dir_of(&id),
-            ch: store.read(&id),
+            eyes: clickling_core::eyes::Eyes::parse(&ch),
+            gaze: Default::default(),
+            ch,
             cfg,
             assets: None,
             loading: None,
@@ -753,6 +758,8 @@ impl Pet {
                 let decoded = l.decoded;
                 if !l.rebuild {
                     self.ch = l.ch;
+                    self.eyes = clickling_core::eyes::Eyes::parse(&self.ch);
+                    self.gaze = Default::default();
                     self.font_family = match l.font {
                         Some(bytes) => fonts.char_font(ctx, &self.cfg.char_id, bytes),
                         None => egui::FontFamily::Proportional,
@@ -1960,6 +1967,10 @@ impl Pet {
         // ---------------- draw ----------------
         self.rec_step(ui, now);
         self.draw(ui, now, ms, tx, shared);
+        let busy_anim = busy_anim || (self.eyes.is_some() && self.gaze.moving);
+        if self.eyes.is_some() && self.assets.is_some() {
+            wake = wake.min(self.gaze.deadline);
+        }
         if let Some(r) = &self.rec {
             wake = wake.min(if now < r.start { r.start } else { now + r.interval.min(1.0 / 30.0) });
         }
@@ -2352,6 +2363,11 @@ impl Pet {
         let st = scale.then_apply(&self.stack_xf());
         let head_local = self.head_chain(now, ms, true);
         let hx = st.then_apply(&head_local);
+        let art = hx.then_apply(&Affine::scale(size / 600.0, size / 600.0));
+        if let Some(eyes) = &self.eyes {
+            let origin = self.pos.map(|x| x * self.ppp);
+            self.gaze.step(eyes, now, origin, art, self.resting || crate::app::reduce_motion());
+        }
         let hx_nopet = st.then_apply(&self.head_chain(now, ms, false));
         let order = self.order();
         let head_back = b(c, "headBack", false);
@@ -2550,6 +2566,11 @@ impl Pet {
                     }
                 }
                 list.quad(im.tex_at(it.at.unwrap_or(ms)), Mode::Image, im.expand(it.rect, PAD as f32), full, &it.xf, [1.0; 4], None);
+                if tok == "head" && let Some(eyes) = &self.eyes
+                    && let Some(pose) = clickling_core::eyes::HEADS.iter().position(|&k| k == it.slot)
+                {
+                    self.gaze.draw(&mut list, a, eyes, pose, art, ms);
+                }
             } else if tok == "neck" && neck_on && tv.as_ref().is_none_or(|t| t.2 == 1) {
                 if let (Some(head1), Some(body)) = (a.imgs.get("head1"), a.imgs.get("body")) {
                     if let Some(sil) = head1.neck {

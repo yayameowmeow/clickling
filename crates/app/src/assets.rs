@@ -183,6 +183,15 @@ impl CharAssets {
                 }
             }
         }
+        if let Some(eyes) = clickling_core::eyes::Eyes::parse(c) {
+            for file in eyes.files() {
+                if !out.contains_key(file)
+                    && let Some(frame) = store.read_file(id, file).and_then(|b| clickling_core::eyes::decode(&b))
+                {
+                    out.insert(file.to_owned(), Decoded { frames: vec![frame], delays: vec![100] });
+                }
+            }
+        }
         out
     }
 
@@ -230,7 +239,7 @@ impl CharAssets {
                 let (pl, w, h) = plane(&first, pad);
                 a.neck = Some(make_sil(tx, img::blur(&pl, w, h, s), w, h, pad));
             }
-            if params.outline.0 > 0 && !slot.starts_with("tr:") {
+            if params.outline.0 > 0 && !slot.starts_with("tr:") && !slot.starts_with("eye_") {
                 let r = params.outline.1 * tpp;
                 let pad = (r * 2.5 + 3.0).ceil() as u32 + PAD;
                 let (pl, w, h) = plane(&first, pad);

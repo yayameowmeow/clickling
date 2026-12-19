@@ -1,0 +1,22 @@
+{
+  "name": "Sproutling (eyes)",
+  "clkBase": "sproutling",
+  "clkEyes": {
+    "radius": 400,
+    "convergence": 50,
+    "eyes": [
+      {
+        "mask": { "file": "eye_mask.png", "x": 300, "y": 240, "w": 120, "h": 64 },
+        "pupil": { "file": "eye_pupil.png", "x": 268, "y": 233, "w": 22, "h": 41, "angle": 0 },
+        "travel": [14, 17],
+        "poses": [true, false, false, true, true]
+      },
+      {
+        "mask": { "file": "eye_mask.png", "x": 300, "y": 240, "w": 120, "h": 64 },
+        "pupil": { "file": "eye_pupil.png", "x": 332, "y": 233, "w": 22, "h": 41, "angle": 0, "flip": true },
+        "travel": [14, 17],
+        "poses": [true, false, false, true, true]
+      }
+    ]
+  }
+}

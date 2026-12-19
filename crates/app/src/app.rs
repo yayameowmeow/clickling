@@ -314,6 +314,10 @@ pub struct Shared {
     pub events: Mutex<Vec<(String, Request)>>,
     pub patches: Mutex<Vec<(String, Vec<(String, serde_json::Value)>)>>,
     pub has_shape: bool,
+    #[cfg(target_os = "linux")]
+    pub gaze: Arc<Mutex<crate::eyes::tracking::Samples>>,
+    #[cfg(not(target_os = "linux"))]
+    cursor_sample: Mutex<Option<(Instant, Option<[f64; 2]>)>>,
 }
 
 type PetRef = Arc<Mutex<Pet>>;
@@ -329,6 +333,8 @@ pub struct App {
     started: bool,
     save_at: Option<f64>,
     listener: crate::react::Listener,
+    #[cfg(target_os = "linux")]
+    tracker: crate::eyes::tracking::Tracker,
     resting: bool,
     idle_check: f64,
     launch_ms: i64,
@@ -339,9 +345,8 @@ pub struct App {
 impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, data_dir: PathBuf, show_settings: bool, open: Vec<PathBuf>) -> App {
         let store = Arc::new(Store::open(&data_dir).expect("open data dir"));
-        crate::defaults::ensure_default(&store);
         let mut state = State::load(&data_dir);
-        state.normalize();
+        crate::defaults::initialize(&store, &mut state);
         apply_flags(&state);
         let mut fonts = Fonts::default();
         fonts.init(&cc.egui_ctx);
@@ -355,22 +360,24 @@ impl App {
             events: Mutex::new(Vec::new()),
             patches: Mutex::new(Vec::new()),
             has_shape: platform::has_shape(),
+            #[cfg(target_os = "linux")]
+            gaze: Default::default(),
+            #[cfg(not(target_os = "linux"))]
+            cursor_sample: Default::default(),
         });
-        if state.pets.is_empty() {
-            let ids = shared.store.ids();
-            let id = if ids.iter().any(|i| i == "default") { "default".to_string() } else { ids.first().cloned().unwrap_or_default() };
-            if !id.is_empty() {
-                let p = state.new_pet(&id, 160.0);
-                state.pets.push(p);
-            }
-        }
         let pets = state.pets.iter().map(|c| Arc::new(Mutex::new(Pet::new(c.clone(), &shared.store)))).collect();
         let mut ui = crate::studio::Studio::default();
         if let Some(f) = open.into_iter().next() {
             ui.open_file(&shared, f);
         }
         let settings_open = show_settings || !state.onboarded || state.prefs.ui.open_on_start || ui.import_pending();
-        App { shared, state, data_dir, pets, settings_open, ui, quit: false, started: false, save_at: None, listener: Default::default(), resting: false, idle_check: 0.0, launch_ms: crate::remind::now_ms(), rot_next: now() + 1.5, rot_force: false }
+        App {
+            shared, state, data_dir, pets, settings_open, ui, quit: false, started: false, save_at: None,
+            listener: Default::default(),
+            #[cfg(target_os = "linux")]
+            tracker: Default::default(),
+            resting: false, idle_check: 0.0, launch_ms: crate::remind::now_ms(), rot_next: now() + 1.5, rot_force: false,
+        }
     }
 
     pub fn save_soon(&mut self) {
@@ -395,6 +402,11 @@ impl App {
     pub fn remove_pet(&mut self, pet_id: &str) {
         if let Some(i) = self.pets.iter().position(|p| p.lock().unwrap().cfg.id == pet_id) {
             let p = self.pets.remove(i);
+            #[cfg(target_os = "linux")]
+            {
+                let id = p.lock().unwrap().vid;
+                self.shared.gaze.lock().unwrap().windows.remove(&id);
+            }
             let mut p = p.lock().unwrap();
             self.state.remember(&p.cfg);
             if let Some(a) = p.assets.take() {
@@ -523,8 +535,20 @@ fn pet_frame(ui: &mut egui::Ui, pet: &PetRef, shared: &Arc<Shared>) {
     }
     // With an input shape the global cursor only feeds drags; without one
     // it also drives click-through, so it is polled every frame there.
+    #[cfg(target_os = "linux")]
     let need_cursor = !shared.has_shape || p.dragging() || ctx.input(|i| i.pointer.any_down() || i.pointer.any_released());
-    let cursor = need_cursor.then(platform::cursor).flatten().map(|c| [(c[0] / ppp as f64) as f32, (c[1] / ppp as f64) as f32]);
+    #[cfg(target_os = "linux")]
+    let raw = need_cursor.then(platform::cursor).flatten();
+    #[cfg(not(target_os = "linux"))]
+    let raw = {
+        let mut sample = shared.cursor_sample.lock().unwrap();
+        if p.dragging() || ctx.input(|i| i.pointer.any_down() || i.pointer.any_released())
+            || sample.is_none_or(|(when, _)| when.elapsed() >= Duration::from_millis(3)) {
+            *sample = Some((Instant::now(), platform::cursor()));
+        }
+        sample.unwrap().1
+    };
+    let cursor = raw.map(|c| [(c[0] / ppp as f64) as f32, (c[1] / ppp as f64) as f32]);
     // The window manager has the last word on where the window is: when it
     // sits somewhere other than asked (kept on screen, moved with a
     // window-drag key…), go from there instead of fighting it.
@@ -540,10 +564,28 @@ fn pet_frame(ui: &mut egui::Ui, pet: &PetRef, shared: &Arc<Shared>) {
             p.moved_at = now;
         }
     }
+    #[cfg(target_os = "linux")]
+    {
+        p.gaze.cursor = shared.gaze.lock().unwrap().point;
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let scale = if cfg!(target_os = "macos") { ctx.native_pixels_per_point().unwrap_or(1.0) } else { 1.0 };
+        p.gaze.cursor = raw.map(|c| c.map(|v| v as f32 * scale));
+    }
     let mut wait = {
         let mut audio = shared.audio.lock().unwrap();
         p.frame(ui, now, &shared.tx, &shared.renderer, &mut audio, cursor)
     };
+    #[cfg(target_os = "linux")]
+    {
+        let mut samples = shared.gaze.lock().unwrap();
+        if let Some(rig) = p.eyes.as_ref().filter(|r| r.follow && !p.resting && !reduce_motion()) {
+            samples.windows.insert(p.vid, (p.gaze.center, rig.radius));
+        } else {
+            samples.windows.remove(&p.vid);
+        }
+    }
     // Window placement.
     if p.pos_dirty {
         p.pos_dirty = false;
@@ -622,6 +664,11 @@ fn pet_frame(ui: &mut egui::Ui, pet: &PetRef, shared: &Arc<Shared>) {
         }
         ctx.request_repaint_of(ViewportId::ROOT);
     }
+    // The normal five-second idle sentinel mustn't swallow a longer
+    // inactivity or return timer on a character with no idle animation.
+    if wait >= 5.0 && p.eyes.is_some() && p.gaze.deadline.is_finite() {
+        ctx.request_repaint_after(Duration::from_secs_f64((p.gaze.deadline - now).max(0.0)));
+    }
     drop(p);
     if wait < 5.0 {
         // The pet's deadlines are relative to frame start. Account for
@@ -698,11 +745,19 @@ impl App {
         let r = &self.state.prefs.react;
         crate::react::set_prefs(r.sense, r.gain, r.beat_offset);
         let (mut keys, mut music) = (false, false);
+        #[cfg(target_os = "linux")]
+        let mut eyes = false;
         for p in &self.pets {
             let p = p.lock().unwrap();
             keys |= p.cfg.typing;
             music |= p.cfg.music && !p.resting;
+            #[cfg(target_os = "linux")]
+            if !p.resting && p.eyes.as_ref().is_some_and(|r| r.follow && r.eyes.iter().any(|e| !e.pupil.file.is_empty() && e.poses.contains(&true))) {
+                eyes = true;
+            }
         }
+        #[cfg(target_os = "linux")]
+        self.tracker.want(eyes && !reduce_motion() && (!platform::wayland_session() || platform::kde_session()), &self.shared.gaze, ctx);
         self.listener.want(keys, music, ctx);
         let every = r.key_every;
         let sigs: Vec<crate::react::Signal> = self.listener.rx.try_iter().collect();

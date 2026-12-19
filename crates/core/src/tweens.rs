@@ -192,7 +192,11 @@ pub fn add(store: &Store, id: &str, slot: &str, dir: &str, pics: &[(Vec<u8>, f64
             return Err("pictures up to 8 MB only".into());
         }
         // The next number free on disk and in the list.
-        let taken = |n: usize| ["png", "gif", "webp", "bcp"].iter().any(|e| d.join(format!("tw_{slot}_{dir}{n}.{e}")).exists());
+        let taken = |n: usize| {
+            let prefix = format!("tw_{slot}_{dir}{n}.");
+            t.list(dir).iter().any(|f| f.file.starts_with(&prefix))
+                || ["png", "gif", "webp", "bcp"].iter().any(|e| d.join(format!("{prefix}{e}")).exists())
+        };
         while taken(n) {
             n += 1;
         }

@@ -11,6 +11,7 @@ mod bubble;
 mod capture;
 mod defaults;
 mod dolls;
+mod eyes;
 mod fx;
 mod gfx;
 mod img;

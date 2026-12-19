@@ -400,6 +400,7 @@ dependencies = [
  "clickling-core",
  "core-graphics 0.25.0",
  "cpal",
+ "dbus",
  "eframe",
  "egui",
  "egui-winit",
@@ -416,6 +417,7 @@ dependencies = [
  "rfd",
  "rodio",
  "roxmltree",
+ "rustix 1.1.6",
  "serde",
  "serde_json",
  "skrifa",
@@ -436,14 +438,17 @@ dependencies = [
  "gethostname",
  "hex",
  "hkdf",
+ "image",
  "libc",
  "png",
  "rand",
  "scrypt",
+ "serde",
  "serde_json",
  "sha2",
  "subtle",
  "thiserror 2.0.21",
+ "tiny-skia",
  "unicode-normalization",
  "whoami",
 ]
@@ -690,6 +695,17 @@ name = "dasp_sample"
 version = "0.11.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f"
+
+[[package]]
+name = "dbus"
+version = "0.9.10"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "21b3aa68d7e7abee336255bd7248ea965cc393f3e70411135a6f6a4b651345d4"
+dependencies = [
+ "libc",
+ "libdbus-sys",
+ "windows-sys 0.59.0",
+]
 
 [[package]]
 name = "digest"
@@ -1613,6 +1629,16 @@ name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+
+[[package]]
+name = "libdbus-sys"
+version = "0.2.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "328c4789d42200f1eeec05bd86c9c13c7f091d2ba9a6ea35acdf51f31bc0f043"
+dependencies = [
+ "cc",
+ "pkg-config",
+]
 
 [[package]]
 name = "libloading"

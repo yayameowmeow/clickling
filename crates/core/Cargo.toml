@@ -6,6 +6,9 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+tiny-skia = "0.12"
+serde = { version = "1", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "gif", "jpeg", "webp"] }
 aes-gcm = "0.10"
 hkdf = "0.12"
 sha2 = "0.10"

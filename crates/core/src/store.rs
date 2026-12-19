@@ -332,7 +332,7 @@ impl Store {
             id = format!("{base}-{n}");
             n += 1;
         }
-        std::fs::create_dir_all(self.dir.join(&id))?;
+        std::fs::create_dir(self.dir.join(&id))?;
         let nm = js::trim(name);
         self.write_kv(&id, &[("name", (if nm.is_empty() { id.as_str() } else { nm }).into()), ("lines", Value::Array(vec![]))])?;
         Ok(id)
@@ -351,7 +351,16 @@ impl Store {
         if !safe_id(id) || name.is_empty() || name.contains(['/', '\\']) || name.contains("..") {
             return None;
         }
-        let b = std::fs::read(self.dir.join(id).join(name)).ok()?;
+        let b = match std::fs::read(self.dir.join(id).join(name)) {
+            Ok(b) => b,
+            // A local edit always wins. Resolve only the bundled pictures,
+            // never files from another character's editable directory.
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                let (_, bytes) = crate::sproutling::SHARED.iter().find(|(file, _)| *file == name)?;
+                return (self.read(id).get("clkBase")?.as_str()? == "sproutling").then(|| bytes.to_vec());
+            }
+            Err(_) => return None,
+        };
         if name.to_ascii_lowercase().ends_with(".bcp") { self.rest.open(&b) } else { Some(b) }
     }
 

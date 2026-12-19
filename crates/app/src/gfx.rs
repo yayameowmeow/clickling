@@ -219,6 +219,7 @@ impl Renderer {
             "{}\n{prec}\nuniform sampler2D u_tex;\nuniform sampler2D u_mask;\nuniform int u_mode;\n\
              {fin} vec2 v_uv;\n{fin} vec2 v_muv;\n{fin} vec4 v_color;\n{fout}\n\
              void main() {{ vec4 t = {texf}(u_tex, v_uv); float m = {texf}(u_mask, v_muv).a;\n\
+               if (any(lessThan(v_muv, vec2(0.0))) || any(greaterThan(v_muv, vec2(1.0)))) m = 0.0;\n\
              if (u_mode == 1) t = vec4(t.a);\n {frag_out} = t * v_color * m; }}\n",
             ver.version_declaration()
         );

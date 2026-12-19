@@ -186,6 +186,8 @@ pub struct State {
     pub next_id: u32,
     pub launch_at_login: bool,
     pub onboarded: bool,
+    /// Remember the one-time addition even after the user deletes or renames it.
+    pub sproutling_eyes: Option<String>,
     pub prefs: Prefs,
     pub reminders: crate::remind::Reminder,
     pub char_pet: BTreeMap<String, Remembered>,
@@ -198,6 +200,7 @@ impl Default for State {
             next_id: 1,
             launch_at_login: false,
             onboarded: false,
+            sproutling_eyes: None,
             prefs: Prefs::default(),
             reminders: Default::default(),
             char_pet: BTreeMap::new(),

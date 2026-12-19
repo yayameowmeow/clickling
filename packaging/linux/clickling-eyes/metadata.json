@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Id": "clickling-eyes",
+        "Name": "Clickling Eyes",
+        "Description": "Send desktop pointer positions to Clickling so characters can follow the cursor on Wayland",
+        "Icon": "input-mouse",
+        "License": "GPL-3.0-or-later",
+        "Version": "1.0",
+        "EnabledByDefault": false
+    },
+    "X-Plasma-API": "javascript"
+}

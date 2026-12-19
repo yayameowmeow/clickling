@@ -29,6 +29,9 @@ BUG Clicker's authors, and ships none of its art.
 - **Interaction.** Click to make it talk. Rub over the head to pat it (hearts,
   notes and sparkles). Drag to pick it up; it swings with momentum. Right-click
   opens the round menu.
+- **Cursor-following eyes.** Choose **Sproutling (eyes)** on the **Desktop**
+  tab to try it. In **Character studio → Eyes**, place the sclera and pupil,
+  adjust travel and convergence, and choose when the eyes return to rest.
 - **Rig parts.** Springy hair strands, tails and ears with physics, plus extra
   layers and small "dolls" that sit on the character.
 - **Speech bubbles.** Normal, shout, thought and memory styles, plus your own
@@ -86,6 +89,13 @@ added when the library is empty. Its art is licensed under CC BY-SA 4.0 (see
 `art/sproutling/` for anyone who wants to edit it; it isn't built into the
 program.
 Its head, leaf and shadows stay animated through pickup and landing.
+
+**Sproutling (eyes)** is added once to both new and existing libraries.
+The original Sproutling keeps its painted eyes and stays the default for new
+installs. Updating leaves your characters and desktop selection alone. The
+two versions can be edited or deleted independently. To bring back a deleted
+eyes version, choose a character without moving eyes and select **Restore
+Sproutling (eyes)** in **Character studio → Eyes**.
 
 ## Install / build
 
@@ -149,6 +159,12 @@ through shape comes from the XShape extension. Set `CLICKLING_WAYLAND=1` to forc
 native Wayland. Characters still show and react there, but the compositor
 decides where windows go and click-through is limited.
 
+**Cursor-following eyes.** Xorg works out of the box. On Wayland, global
+cursor tracking requires KDE Plasma 6 and manual installation of the optional
+[Clickling Eyes KWin script](packaging/linux/clickling-eyes/README.md).
+The Linux app does not install or enable it. Without the script, eyes stay
+at rest on Wayland.
+
 **Typing reactions on Wayland.** Through XWayland, Clickling only hears keys
 typed into other X11 apps. On KDE Plasma you can widen that: System Settings →
 Legacy X11 App Support → under "Listening for keystrokes" choose "Always
@@ -162,6 +178,9 @@ on its Music · Typing page when it applies. Music reactions are not affected.
   Clicker: AES-256-GCM with the header as associated data, HKDF-SHA256 keys,
   gzip JSON, scrypt owner check. Exports from Clickling import into BUG Clicker
   and the other way around.
+- Exported characters with moving eyes show their resting expression in BUG
+  Clicker. Keep a copy of the Clickling export to preserve editable eyes
+  if you re-export from BUG Clicker.
 - Protected pictures stay sealed (`.bcp`) on disk with a per-machine key in
   `keys/protect-local.bin`, as in BUG Clicker's file-key mode.
 - **Not supported:** BUG Clicker installs that keep their protection key in the

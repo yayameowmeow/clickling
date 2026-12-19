@@ -726,7 +726,9 @@ pub fn build(store: &Store, ids: &[String], o: &ExportOptions) -> Result<Value, 
         if js::is_true(store.read(id).get("locked")) {
             held += 1;
         } else {
-            chars.push(Value::Object(pack_one(store, id, o)));
+            let mut entry = pack_one(store, id, o);
+            crate::eyes::export(&mut entry, store, id, &store.read(id)).map_err(BundleError::Msg)?;
+            chars.push(Value::Object(entry));
         }
     }
     if chars.is_empty() {
@@ -1013,6 +1015,7 @@ pub fn import_file(store: &Store, path: &Path, fetch: &dyn Fn(&str) -> Option<Ve
         if let Value::Object(eo) = e {
             crate::transitions::import_from(store, &h, eo, prot).map_err(|m| std::io::Error::other(m))?;
             crate::tweens::import_from(store, &h, eo, prot).map_err(std::io::Error::other)?;
+            crate::eyes::import(store, &h, eo, prot)?;
         }
 
         if prot && js::is_true(g("editLock")) {
