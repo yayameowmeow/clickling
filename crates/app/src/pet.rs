@@ -2093,7 +2093,7 @@ impl Pet {
             vec![
                 Item::action("shot", "Save picture", "cam"),
                 Item::action("gif", "Record GIF", "rec"),
-                Item::radio("keyBg:", "Transparent", "none", kb.is_empty()),
+                Item::radio("keyBg:", "Clear live background", "none", kb.is_empty()),
                 Item::radio("keyBg:#00ff00", "Green screen", "green", kb == "#00ff00"),
                 Item::radio("keyBg:#0000ff", "Blue screen", "blue", kb == "#0000ff"),
                 Item::radio("keyBg:#ff00ff", "Pink screen", "pink", kb == "#ff00ff"),
@@ -2612,8 +2612,12 @@ impl Pet {
 
     pub fn viewport_builder(&self) -> egui::ViewportBuilder {
         let [w, h] = self.win_size();
-        let mut vb = egui::ViewportBuilder::default()
+        // An omitted level leaves the existing viewport unchanged. Explicitly
+        // restore normal stacking when the user unchecks Always on top.
+        let level = if self.cfg.always_on_top { egui::WindowLevel::AlwaysOnTop } else { egui::WindowLevel::Normal };
+        egui::ViewportBuilder::default()
             .with_title(&self.title)
+            .with_window_level(level)
             .with_app_id("clickling-pet")
             .with_inner_size([w, h])
             .with_position(self.pos)
@@ -2622,11 +2626,7 @@ impl Pet {
             .with_resizable(false)
             .with_taskbar(false)
             .with_has_shadow(false)
-            .with_active(false);
-        if self.cfg.always_on_top {
-            vb = vb.with_always_on_top();
-        }
-        vb
+            .with_active(false)
     }
 }
 
@@ -2641,6 +2641,23 @@ mod tests {
     fn monitor(bounds: crate::platform::Rect) -> crate::platform::Monitor {
         let [x, y, w, h] = bounds;
         crate::platform::Monitor { bounds, work: [x, y, w, h - 40.0] }
+    }
+
+    #[test]
+    fn topmost_toggle_updates_the_existing_viewport_in_both_directions() {
+        use egui::{ViewportCommand, WindowLevel};
+        let dir = std::env::temp_dir().join(format!("clickling-level-{}", rand::random::<u64>()));
+        let store = Store::open(&dir).unwrap();
+        let mut pet = Pet::new(PetCfg::default(), &store);
+        let mut current = pet.viewport_builder();
+        assert_eq!(current.window_level, Some(WindowLevel::AlwaysOnTop));
+        for level in [WindowLevel::Normal, WindowLevel::AlwaysOnTop] {
+            pet.cfg.always_on_top = level == WindowLevel::AlwaysOnTop;
+            let (commands, recreate) = current.patch(pet.viewport_builder());
+            assert!(!recreate);
+            assert!(commands.iter().any(|cmd| matches!(cmd, ViewportCommand::WindowLevel(l) if *l == level)));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

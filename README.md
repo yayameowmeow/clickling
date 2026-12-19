@@ -46,7 +46,9 @@ BUG Clicker's authors, and ships none of its art.
 - **Take turns.** Show 1–4 characters at once and swap them at every start,
   hourly, every 6 hours or daily, with characters that always appear together.
 - **Pictures and GIFs.** Save a picture of a character or of all of them, or
-  record a GIF from the menu. Optional transparent background and a frame dump.
+  record a GIF from the menu. Choose **Desktop → Pictures and GIFs → GIF
+  background → Transparent** for transparent recordings. The screen colors
+  in the character's Capture menu affect only the live desktop window.
 - **Character studio.** Edit pictures, parts, motion, pats, sounds, bubble
   styles, lines, pose frames and credits. Changes show on the desktop right
   away. Every setting a character file holds has a control: head-top dolls,

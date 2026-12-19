@@ -347,6 +347,24 @@ mod tests {
     }
 
     #[test]
+    fn transparent_gif_clears_the_background_between_frames() {
+        let tracks = vec![vec![dot([200, 40, 40, 255], 0., [0, 0]), dot([200, 40, 40, 255], 0.04, [20, 0])]];
+        let opts = GifOpts { bg: Background::parse("clear"), square: false, frames_too: false };
+        let (bytes, _) = encode_gif(&tracks, 1., &opts).unwrap();
+        let mut dec = gif::DecodeOptions::new();
+        dec.set_color_output(gif::ColorOutput::RGBA);
+        let mut d = dec.read_info(std::io::Cursor::new(bytes)).unwrap();
+        for x in [14, 34] {
+            let f = d.read_next_frame().unwrap().unwrap();
+            assert_eq!(f.dispose, gif::DisposalMethod::Background);
+            let alpha = |x: usize, y: usize| f.buffer[(y * f.width as usize + x) * 4 + 3];
+            assert_eq!(alpha(0, 0), 0);
+            assert_eq!(alpha(x, 14), 255);
+            assert_eq!(alpha(48 - x, 14), 0);
+        }
+    }
+
+    #[test]
     fn png_union() {
         let tracks = vec![vec![dot([255, 255, 255, 255], 0.0, [0, 0])], vec![dot([255, 255, 255, 255], 0.0, [30, 5])]];
         let img = compose_png(&tracks, 1.0).unwrap();

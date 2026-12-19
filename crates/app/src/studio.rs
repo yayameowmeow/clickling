@@ -845,7 +845,7 @@ fn desktop(ui: &mut Ui, st: &mut Studio, shared: &Arc<Shared>, state: &mut State
         ch |= ui.radio_value(&mut u.gif_len, 3, "3 s").changed();
         ch |= ui.radio_value(&mut u.gif_len, 5, "5 s").changed();
         ui.add_space(12.0);
-        ui.label("Background");
+        ui.label("GIF background");
         ch |= ui.radio_value(&mut u.gif_bg, "dark".into(), "Dark").changed();
         ch |= ui.radio_value(&mut u.gif_bg, "clear".into(), "Transparent").changed();
     });
@@ -866,7 +866,7 @@ fn desktop(ui: &mut Ui, st: &mut Studio, shared: &Arc<Shared>, state: &mut State
             ui.weak("Recording…");
         }
     });
-    ui.weak("Tip: right-click a character and use the camera button to capture just that one.");
+    ui.weak("GIF background also applies to recordings from a character’s Capture menu.");
     if ch {
         actions.push(Action::Save);
     }
