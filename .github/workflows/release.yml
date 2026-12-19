@@ -17,6 +17,10 @@ on:
         description: Publish a GitHub Release (off = test build, artifacts only)
         type: boolean
         default: true
+      windows_only:
+        description: Build only the Windows executable for testing (never publishes)
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -29,6 +33,7 @@ env:
 
 jobs:
   linux:
+    if: ${{ !inputs.windows_only }}
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v7
@@ -63,7 +68,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - name: Build
         run: cargo build --release --locked -p clickling
+      - uses: actions/upload-artifact@v7
+        if: inputs.windows_only
+        with:
+          name: clickling-windows-x86_64
+          path: target/release/clickling.exe
+          if-no-files-found: error
       - name: Package
+        if: ${{ !inputs.windows_only }}
         shell: pwsh
         run: |
           $d = "clickling-$env:TAG-windows-x86_64"
@@ -72,11 +84,13 @@ jobs:
           Copy-Item crates/app/assets/sproutling/LICENSE.md "$d/SPROUTLING-ART-LICENSE.md"
           Compress-Archive -Path $d -DestinationPath "$d.zip"
       - uses: actions/upload-artifact@v7
+        if: ${{ !inputs.windows_only }}
         with:
           name: windows
           path: clickling-*.zip
 
   macos:
+    if: ${{ !inputs.windows_only }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v7
@@ -133,7 +147,7 @@ jobs:
 
   release:
     needs: [linux, windows, macos]
-    if: github.event_name == 'push' || inputs.publish
+    if: github.event_name == 'push' || (inputs.publish && !inputs.windows_only)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v8
