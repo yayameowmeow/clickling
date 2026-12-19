@@ -17,6 +17,10 @@ on:
         description: Publish a GitHub Release (off = test build, artifacts only)
         type: boolean
         default: true
+      package_version:
+        description: Optional version for draft packages and macOS metadata (publish off only)
+        type: string
+        required: false
       windows_only:
         description: Build only the Windows executable for testing (never publishes)
         type: boolean
@@ -26,7 +30,8 @@ permissions:
   contents: write
 
 env:
-  TAG: ${{ inputs.tag || github.ref_name }}
+  BUILD_REF: ${{ inputs.tag || github.ref_name }}
+  TAG: ${{ (github.event_name == 'workflow_dispatch' && !inputs.publish && inputs.package_version) || inputs.tag || github.ref_name }}
   CARGO_TERM_COLOR: always
   # .cargo/config.toml leaves two cores free; runners should use them all.
   CARGO_BUILD_JOBS: 4
@@ -38,7 +43,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.BUILD_REF }}
       - name: Build dependencies
         run: |
           sudo apt-get update
@@ -64,7 +69,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.BUILD_REF }}
       - uses: dtolnay/rust-toolchain@stable
       - name: Build
         run: cargo build --release --locked -p clickling
@@ -95,7 +100,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ env.TAG }}
+          ref: ${{ env.BUILD_REF }}
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-apple-darwin,x86_64-apple-darwin
